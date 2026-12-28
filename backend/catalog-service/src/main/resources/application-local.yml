@@ -1,0 +1,4 @@
+storage:
+    provider: local
+    product-images:
+        location: ${PRODUCT_IMAGES_LOCATION:../storage/product-images}

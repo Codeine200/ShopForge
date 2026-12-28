@@ -1,0 +1,6 @@
+storage:
+    provider: s3
+    product-images:
+        s3:
+            bucket: ${AWS_S3_BUCKET}
+            region: ${AWS_REGION}

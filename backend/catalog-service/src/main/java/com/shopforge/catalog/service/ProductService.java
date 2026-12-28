@@ -1,0 +1,147 @@
+package com.shopforge.catalog.service;
+
+import com.shopforge.catalog.util.SlugGenerator;
+import com.shopforge.catalog.dto.product.ProductCreateRequest;
+import com.shopforge.catalog.dto.product.ProductResponse;
+import com.shopforge.catalog.dto.product.ProductSearchRequest;
+import com.shopforge.catalog.entity.Category;
+import com.shopforge.catalog.entity.Product;
+import com.shopforge.catalog.entity.ProductInventory;
+import com.shopforge.catalog.enums.ProductStatus;
+import com.shopforge.catalog.exception.ResourceNotFoundException;
+import com.shopforge.catalog.mapper.ProductMapper;
+import com.shopforge.catalog.repository.CategoryRepository;
+import com.shopforge.catalog.repository.ProductRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import java.math.BigDecimal;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
+import com.shopforge.catalog.specification.ProductSpecification;
+import com.shopforge.catalog.dto.product.ProductListResponse;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+import java.util.Set;
+
+@Service
+@RequiredArgsConstructor
+public class ProductService {
+
+    private final ProductRepository productRepository;
+    private final CategoryRepository categoryRepository;
+    private final ProductMapper productMapper;
+    private final SlugGenerator slugGenerator;
+
+    @Transactional
+    public ProductResponse createProduct(ProductCreateRequest request) {
+        Product product = createProductEntity(request);
+        List<Category> categories = getCategories(request.categoryIds());
+        assignCategories(product, categories);
+        createInventory(product, request.quantity());
+        Product savedProduct = productRepository.save(product);
+        return productMapper.toResponse(savedProduct);
+    }
+
+    private void assignCategories(Product product, List<Category> categories) {
+        for (Category category : categories) {
+            product.getCategories().add(category);
+            category.getProducts().add(product);
+        }
+    }
+
+    private Product createProductEntity(ProductCreateRequest request) {
+        Product product = productMapper.toEntity(request);
+        product.setSlug(generateUniqueSlug(request.name()));
+        return product;
+    }
+
+    private void createInventory(Product product, Integer quantity) {
+        ProductInventory inventory = new ProductInventory();
+
+        inventory.setProduct(product);
+        inventory.setQuantityOnHand(quantity);
+        inventory.setQuantityReserved(0);
+
+        product.setInventory(inventory);
+    }
+
+    private String generateUniqueSlug(String name) {
+        String baseSlug = slugGenerator.generate(name);
+
+        String slug = baseSlug;
+        int counter = 2;
+
+        while (productRepository.existsBySlug(slug)) {
+            slug = baseSlug + "-" + counter;
+            counter++;
+        }
+
+        return slug;
+    }
+
+    private List<Category> getCategories(Set<Long> categoryIds) {
+        List<Category> categories = categoryRepository.findAllById(categoryIds);
+
+        if (categories.size() != categoryIds.size()) {
+            throw new ResourceNotFoundException("One or more categories not found");
+        }
+
+        return categories;
+    }
+
+    @Transactional(readOnly = true)
+    public Page<ProductListResponse> getProducts(
+            ProductSearchRequest request,
+            Pageable pageable
+    ) {
+        BigDecimal minPrice = request.minPrice();
+        BigDecimal maxPrice = request.maxPrice();
+
+        Specification<Product> specification =
+                Specification
+                        .where(ProductSpecification.hasStatus(request.status()))
+                        .and(ProductSpecification.belongsToCategory(request.categoryId()))
+                        .and(ProductSpecification.nameContains(request.name()))
+                        .and(ProductSpecification.priceGreaterThanOrEqualTo(minPrice))
+                        .and(ProductSpecification.priceLessThanOrEqualTo(maxPrice));
+
+        return productRepository.findAll(specification, pageable)
+                .map(productMapper::toListResponse);
+    }
+
+    @Transactional(readOnly = true)
+    public ProductResponse getProductBySlug(String slug, ProductStatus status) {
+        Product product = productRepository
+                .findBySlugAndStatus(slug, status)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("Product not found")
+                );
+
+        return productMapper.toResponse(product);
+    }
+
+    @Transactional
+    public ProductResponse updateProductStatus(Long id, ProductStatus status) {
+        Product product = productRepository.findById(id)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("Product not found")
+                );
+
+        product.setStatus(status);
+        Product savedProduct = productRepository.save(product);
+
+        return productMapper.toResponse(savedProduct);
+    }
+
+    @Transactional
+    public void deleteProduct(Long id) {
+        Product product = productRepository.findById(id)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("Product not found")
+                );
+
+        productRepository.delete(product);
+    }
+}
