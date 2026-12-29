@@ -4,6 +4,7 @@ import com.shopforge.catalog.dto.product.ProductCreateRequest;
 import com.shopforge.catalog.dto.product.ProductResponse;
 import com.shopforge.catalog.dto.product.ProductSearchRequest;
 import com.shopforge.catalog.dto.product.ProductStatusUpdateRequest;
+import com.shopforge.catalog.dto.product.ProductUpdateRequest;
 import com.shopforge.catalog.service.ProductService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -92,5 +93,15 @@ public class ProductController {
         productService.deleteProduct(id);
 
         return ResponseEntity.noContent().build();
+    }
+
+    @PutMapping("/{id}")
+    public ResponseEntity<ProductResponse> updateProduct(
+            @PathVariable Long id,
+            @Valid @RequestBody ProductUpdateRequest request
+    ) {
+        ProductResponse response = productService.updateProduct(id, request);
+
+        return ResponseEntity.ok(response);
     }
 }

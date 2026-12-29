@@ -1,5 +1,6 @@
 package com.shopforge.catalog.service;
 
+import com.shopforge.catalog.dto.category.CategoryUpdateRequest;
 import com.shopforge.catalog.util.SlugGenerator;
 import com.shopforge.catalog.dto.category.CategoryCreateRequest;
 import com.shopforge.catalog.dto.category.CategoryResponse;
@@ -140,6 +141,55 @@ public class CategoryService {
         }
 
         return roots;
+    }
+
+    @Transactional
+    public CategoryResponse updateCategory(Long id, CategoryUpdateRequest request) {
+
+        Category category = categoryRepository.findById(id)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("Category not found: " + id)
+                );
+
+        if (!category.getName().equals(request.name())) {
+            category.setSlug(generateUniqueSlug(request.name()));
+        }
+
+        categoryMapper.updateEntity(request, category);
+
+        if (request.parentId() == null) {
+            if (category.getParent() != null) {
+                category.getParent().removeChild(category);
+            }
+        } else if (category.getParent() == null
+                || !category.getParent().getId().equals(request.parentId())) {
+
+            Category newParent = categoryRepository.findById(request.parentId())
+                    .orElseThrow(() ->
+                            new ResourceNotFoundException(
+                                    "Parent category not found: " + request.parentId()
+                            )
+                    );
+
+            Category ancestor = newParent;
+            while (ancestor != null) {
+                if (ancestor.getId().equals(category.getId())) {
+                    throw new ResourceConflictException(
+                            "Cannot create a circular category hierarchy"
+                    );
+                }
+
+                ancestor = ancestor.getParent();
+            }
+
+            if (category.getParent() != null) {
+                category.getParent().removeChild(category);
+            }
+
+            newParent.addChild(category);
+        }
+
+        return categoryMapper.toResponse(category);
     }
 
 }

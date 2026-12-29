@@ -1,5 +1,7 @@
 package com.shopforge.catalog.service;
 
+import com.shopforge.catalog.dto.product.ProductUpdateRequest;
+import com.shopforge.catalog.exception.ResourceConflictException;
 import com.shopforge.catalog.util.SlugGenerator;
 import com.shopforge.catalog.dto.product.ProductCreateRequest;
 import com.shopforge.catalog.dto.product.ProductResponse;
@@ -22,6 +24,7 @@ import com.shopforge.catalog.specification.ProductSpecification;
 import com.shopforge.catalog.dto.product.ProductListResponse;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -33,6 +36,13 @@ public class ProductService {
     private final CategoryRepository categoryRepository;
     private final ProductMapper productMapper;
     private final SlugGenerator slugGenerator;
+
+    private Product getProduct(Long id) {
+        return productRepository.findById(id)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("Product not found")
+                );
+    }
 
     @Transactional
     public ProductResponse createProduct(ProductCreateRequest request) {
@@ -144,4 +154,59 @@ public class ProductService {
 
         productRepository.delete(product);
     }
+
+    @Transactional
+    public ProductResponse updateProduct(Long id, ProductUpdateRequest request) {
+        Product product = getProduct(id);
+
+        updateSlug(product, request.name());
+        productMapper.updateEntity(request, product);
+        updateCategories(product, request.categoryIds());
+        updateInventory(product, request.quantity());
+
+        Product savedProduct = productRepository.save(product);
+
+        return productMapper.toResponse(savedProduct);
+    }
+
+    private void updateCategories(Product product, Set<Long> categoryIds) {
+        List<Category> categories = getCategories(categoryIds);
+        Set<Category> newCategories = new HashSet<>(categories);
+
+        Set<Category> currentCategories = product.getCategories();
+
+        currentCategories.removeIf(category -> {
+            if (newCategories.contains(category)) {
+                return false;
+            }
+
+            category.getProducts().remove(product);
+            return true;
+        });
+
+        for (Category category : newCategories) {
+            if (currentCategories.add(category)) {
+                category.getProducts().add(product);
+            }
+        }
+    }
+
+    private void updateSlug(Product product, String newName) {
+        if (!product.getName().equals(newName)) {
+            product.setSlug(generateUniqueSlug(newName));
+        }
+    }
+
+    private void updateInventory(Product product, Integer newQuantity) {
+        ProductInventory inventory = product.getInventory();
+
+        if (newQuantity < inventory.getQuantityReserved()) {
+            throw new ResourceConflictException(
+                    "Quantity cannot be less than reserved quantity"
+            );
+        }
+
+        inventory.setQuantityOnHand(newQuantity);
+    }
+
 }

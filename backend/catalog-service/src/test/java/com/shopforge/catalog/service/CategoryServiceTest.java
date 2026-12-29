@@ -1,6 +1,7 @@
 package com.shopforge.catalog.service;
 
 import com.shopforge.catalog.dto.category.CategoryTreeResponse;
+import com.shopforge.catalog.dto.category.CategoryUpdateRequest;
 import com.shopforge.catalog.entity.Product;
 import com.shopforge.catalog.exception.ResourceConflictException;
 import com.shopforge.catalog.exception.ResourceNotFoundException;
@@ -23,6 +24,7 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -417,5 +419,61 @@ class CategoryServiceTest {
         assertTrue(laptopsNode.children().isEmpty());
 
         verify(categoryRepository).findAllWithParent();
+    }
+
+    @Test
+    void shouldUpdateCategoryNameAndDescription() {
+
+        Long id = 1L;
+
+        CategoryUpdateRequest request = new CategoryUpdateRequest(
+                "Smartphones",
+                "Mobile phones",
+                null
+        );
+
+        Category category = new Category();
+        category.setId(id);
+        category.setName("Phones");
+        category.setSlug("phones");
+        category.setDescription("Old description");
+
+        CategoryResponse response = new CategoryResponse(
+                id,
+                "Smartphones",
+                "smartphones",
+                "Mobile phones",
+                null,
+                Instant.now(),
+                Instant.now()
+        );
+
+        when(categoryRepository.findById(id)).thenReturn(Optional.of(category));
+        when(slugGenerator.generate("Smartphones")).thenReturn("smartphones");
+        when(categoryRepository.existsBySlug("smartphones")).thenReturn(false);
+        when(categoryMapper.toResponse(category)).thenReturn(response);
+
+        doAnswer(invocation -> {
+            CategoryUpdateRequest updateRequest = invocation.getArgument(0);
+            Category target = invocation.getArgument(1);
+
+            target.setName(updateRequest.name());
+            target.setDescription(updateRequest.description());
+
+            return null;
+        }).when(categoryMapper).updateEntity(request, category);
+
+        CategoryResponse result = categoryService.updateCategory(id, request);
+
+        assertSame(response, result);
+        assertEquals("Smartphones", category.getName());
+        assertEquals("smartphones", category.getSlug());
+        assertEquals("Mobile phones", category.getDescription());
+        assertNull(category.getParent());
+
+        verify(categoryRepository).findById(id);
+        verify(slugGenerator).generate("Smartphones");
+        verify(categoryMapper).updateEntity(request, category);
+        verify(categoryMapper).toResponse(category);
     }
 }
