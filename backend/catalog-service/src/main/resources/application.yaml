@@ -27,15 +27,23 @@ server:
   port: 8082
 
 storage:
+  provider: local
+
   product-images:
+    location: ./storage
+    max-file-size: 10485760
+    max-width: 10000
+    max-height: 10000
+    max-pixels: 40000000
+
     processing:
       format: webp
       quality: 85
 
       variants:
-        main:
-          width: 1200
-          height: 1200
+        medium:
+          width: 800
+          height: 800
 
         thumbnail:
           width: 300

@@ -53,7 +53,7 @@ public interface ProductMapper {
     default String getPrimaryImageUrl(Product product) {
         return product.getImages().stream()
                 .filter(ProductImage::isPrimary)
-                .map(ProductImage::getImageUrl)
+                .map(ProductImage::getMediumKey)
                 .findFirst()
                 .orElse(null);
     }

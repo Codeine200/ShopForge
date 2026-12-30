@@ -4,7 +4,9 @@ import com.shopforge.catalog.dto.product.ProductCreateRequest;
 import com.shopforge.catalog.dto.product.ProductListResponse;
 import com.shopforge.catalog.dto.product.ProductResponse;
 import com.shopforge.catalog.dto.product.ProductSearchRequest;
+import com.shopforge.catalog.dto.product.ProductUpdateRequest;
 import com.shopforge.catalog.enums.ProductStatus;
+import com.shopforge.catalog.exception.ResourceConflictException;
 import com.shopforge.catalog.exception.ResourceNotFoundException;
 import com.shopforge.catalog.service.ProductService;
 import org.junit.jupiter.api.Test;
@@ -35,6 +37,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 
 @WebMvcTest(ProductController.class)
 class ProductControllerTest {
@@ -474,5 +477,270 @@ class ProductControllerTest {
                 .andExpect(content().string("Product not found"));
 
         verify(productService).deleteProduct(999L);
+    }
+
+    @Test
+    void shouldUpdateProduct() throws Exception {
+        ProductResponse response = new ProductResponse(
+                1L,
+                "iPhone 17 Pro",
+                "iphone-17-pro",
+                "Apple smartphone",
+                new BigDecimal("1299.99"),
+                ProductStatus.ACTIVE,
+                Set.of(1L, 2L),
+                15,
+                Instant.parse("2026-01-01T10:00:00Z"),
+                Instant.parse("2026-01-01T11:00:00Z")
+        );
+
+        when(productService.updateProduct(
+                any(Long.class),
+                any(ProductUpdateRequest.class)
+        )).thenReturn(response);
+
+        mockMvc.perform(put("/api/v1/products/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                                "name": "iPhone 17 Pro",
+                                "description": "Apple smartphone",
+                                "price": 1299.99,
+                                "categoryIds": [1, 2],
+                                "quantity": 15
+                            }
+                            """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(1))
+                .andExpect(jsonPath("$.name").value("iPhone 17 Pro"))
+                .andExpect(jsonPath("$.slug").value("iphone-17-pro"))
+                .andExpect(jsonPath("$.price").value(1299.99))
+                .andExpect(jsonPath("$.quantity").value(15))
+                .andExpect(jsonPath("$.categoryIds.length()").value(2));
+
+        verify(productService).updateProduct(
+                org.mockito.ArgumentMatchers.eq(1L),
+                argThat(request ->
+                        request.name().equals("iPhone 17 Pro")
+                                && request.description().equals("Apple smartphone")
+                                && request.price().compareTo(new BigDecimal("1299.99")) == 0
+                                && request.categoryIds().equals(Set.of(1L, 2L))
+                                && request.quantity() == 15
+                )
+        );
+    }
+
+    @Test
+    void shouldReturnNotFoundWhenUpdatingNonExistingProduct() throws Exception {
+        when(productService.updateProduct(
+                org.mockito.ArgumentMatchers.eq(999L),
+                any(ProductUpdateRequest.class)
+        )).thenThrow(new ResourceNotFoundException("Product not found"));
+
+        mockMvc.perform(put("/api/v1/products/999")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                                "name": "iPhone 17 Pro",
+                                "description": "Apple smartphone",
+                                "price": 1299.99,
+                                "categoryIds": [1, 2],
+                                "quantity": 15
+                            }
+                            """))
+                .andExpect(status().isNotFound())
+                .andExpect(content().string("Product not found"));
+
+        verify(productService).updateProduct(
+                org.mockito.ArgumentMatchers.eq(999L),
+                any(ProductUpdateRequest.class)
+        );
+    }
+
+    @Test
+    void shouldReturnConflictWhenUpdatingProductWithQuantityLessThanReserved() throws Exception {
+        when(productService.updateProduct(
+                org.mockito.ArgumentMatchers.eq(1L),
+                any(ProductUpdateRequest.class)
+        )).thenThrow(new ResourceConflictException(
+                "Quantity cannot be less than reserved quantity"
+        ));
+
+        mockMvc.perform(put("/api/v1/products/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                                "name": "iPhone 17 Pro",
+                                "description": "Apple smartphone",
+                                "price": 1299.99,
+                                "categoryIds": [1, 2],
+                                "quantity": 5
+                            }
+                            """))
+                .andExpect(status().isConflict())
+                .andExpect(content().string(""));
+
+        verify(productService).updateProduct(
+                org.mockito.ArgumentMatchers.eq(1L),
+                any(ProductUpdateRequest.class)
+        );
+    }
+
+    @Test
+    void shouldReturnBadRequestWhenUpdatingProductWithBlankName() throws Exception {
+        mockMvc.perform(put("/api/v1/products/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                                "name": " ",
+                                "description": "Apple smartphone",
+                                "price": 1299.99,
+                                "categoryIds": [1, 2],
+                                "quantity": 15
+                            }
+                            """))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(productService);
+    }
+
+    @Test
+    void shouldReturnBadRequestWhenUpdatingProductNameExceedsMaxLength() throws Exception {
+        String longName = "a".repeat(256);
+
+        mockMvc.perform(put("/api/v1/products/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                                "name": "%s",
+                                "description": "Apple smartphone",
+                                "price": 1299.99,
+                                "categoryIds": [1, 2],
+                                "quantity": 15
+                            }
+                            """.formatted(longName)))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(productService);
+    }
+
+    @Test
+    void shouldReturnBadRequestWhenUpdatingProductPriceIsNegative() throws Exception {
+        mockMvc.perform(put("/api/v1/products/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                                "name": "iPhone 17 Pro",
+                                "description": "Apple smartphone",
+                                "price": -10.00,
+                                "categoryIds": [1, 2],
+                                "quantity": 15
+                            }
+                            """))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(productService);
+    }
+
+    @Test
+    void shouldReturnBadRequestWhenUpdatingProductPriceHasMoreThanTwoDecimalPlaces() throws Exception {
+        mockMvc.perform(put("/api/v1/products/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                                "name": "iPhone 17 Pro",
+                                "description": "Apple smartphone",
+                                "price": 1299.999,
+                                "categoryIds": [1, 2],
+                                "quantity": 15
+                            }
+                            """))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(productService);
+    }
+
+    @Test
+    void shouldReturnBadRequestWhenUpdatingProductCategoryIdsAreEmpty() throws Exception {
+        mockMvc.perform(put("/api/v1/products/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                                "name": "iPhone 17 Pro",
+                                "description": "Apple smartphone",
+                                "price": 1299.99,
+                                "categoryIds": [],
+                                "quantity": 15
+                            }
+                            """))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(productService);
+    }
+
+    @Test
+    void shouldReturnBadRequestWhenUpdatingProductPriceIsNull() throws Exception {
+        mockMvc.perform(put("/api/v1/products/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                                "name": "iPhone 17 Pro",
+                                "description": "Apple smartphone",
+                                "categoryIds": [1, 2],
+                                "quantity": 15
+                            }
+                            """))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(productService);
+    }
+
+    @Test
+    void shouldReturnBadRequestWhenUpdatingProductQuantityIsNegative() throws Exception {
+        mockMvc.perform(put("/api/v1/products/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                                "name": "iPhone 17 Pro",
+                                "description": "Apple smartphone",
+                                "price": 1299.99,
+                                "categoryIds": [1, 2],
+                                "quantity": -1
+                            }
+                            """))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(productService);
+    }
+
+    @Test
+    void shouldReturnBadRequestWhenUpdatingProductQuantityIsNull() throws Exception {
+        mockMvc.perform(put("/api/v1/products/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                                "name": "iPhone 17 Pro",
+                                "description": "Apple smartphone",
+                                "price": 1299.99,
+                                "categoryIds": [1, 2]
+                            }
+                            """))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(productService);
+    }
+
+    @Test
+    void shouldReturnBadRequestWhenProductStatusIsInvalid() throws Exception {
+        mockMvc.perform(patch("/api/v1/products/1/status")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                                "status": "UNKNOWN"
+                            }
+                            """))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(productService);
     }
 }

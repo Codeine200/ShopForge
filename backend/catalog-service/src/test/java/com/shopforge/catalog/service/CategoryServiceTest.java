@@ -476,4 +476,188 @@ class CategoryServiceTest {
         verify(categoryMapper).updateEntity(request, category);
         verify(categoryMapper).toResponse(category);
     }
+
+    @Test
+    void shouldUpdateCategoryParent() {
+
+        Long categoryId = 1L;
+        Long oldParentId = 2L;
+        Long newParentId = 3L;
+
+        CategoryUpdateRequest request = new CategoryUpdateRequest(
+                "Phones",
+                "Mobile phones",
+                newParentId
+        );
+
+        Category category = new Category();
+        category.setId(categoryId);
+        category.setName("Phones");
+        category.setSlug("phones");
+
+        Category oldParent = new Category();
+        oldParent.setId(oldParentId);
+        oldParent.addChild(category);
+
+        Category newParent = new Category();
+        newParent.setId(newParentId);
+        newParent.setName("Mobile Devices");
+
+        CategoryResponse response = new CategoryResponse(
+                categoryId,
+                "Phones",
+                "phones",
+                "Mobile phones",
+                newParentId,
+                Instant.now(),
+                Instant.now()
+        );
+
+        when(categoryRepository.findById(categoryId))
+                .thenReturn(Optional.of(category));
+        when(categoryRepository.findById(newParentId))
+                .thenReturn(Optional.of(newParent));
+        when(categoryMapper.toResponse(category)).thenReturn(response);
+
+        doNothing().when(categoryMapper).updateEntity(request, category);
+
+        CategoryResponse result = categoryService.updateCategory(categoryId, request);
+
+        assertSame(response, result);
+        assertSame(newParent, category.getParent());
+        assertTrue(oldParent.getChildren().isEmpty());
+        assertTrue(newParent.getChildren().contains(category));
+
+        verify(categoryRepository).findById(categoryId);
+        verify(categoryRepository).findById(newParentId);
+        verify(categoryMapper).updateEntity(request, category);
+        verify(categoryMapper).toResponse(category);
+    }
+
+    @Test
+    void shouldRemoveCategoryParent() {
+
+        Long categoryId = 1L;
+        Long parentId = 2L;
+
+        CategoryUpdateRequest request = new CategoryUpdateRequest(
+                "Phones",
+                "Mobile phones",
+                null
+        );
+
+        Category category = new Category();
+        category.setId(categoryId);
+        category.setName("Phones");
+        category.setSlug("phones");
+
+        Category parent = new Category();
+        parent.setId(parentId);
+        parent.addChild(category);
+
+        CategoryResponse response = new CategoryResponse(
+                categoryId,
+                "Phones",
+                "phones",
+                "Mobile phones",
+                null,
+                Instant.now(),
+                Instant.now()
+        );
+
+        when(categoryRepository.findById(categoryId))
+                .thenReturn(Optional.of(category));
+        when(categoryMapper.toResponse(category)).thenReturn(response);
+
+        doNothing().when(categoryMapper).updateEntity(request, category);
+
+        CategoryResponse result = categoryService.updateCategory(categoryId, request);
+
+        assertSame(response, result);
+        assertNull(category.getParent());
+        assertTrue(parent.getChildren().isEmpty());
+
+        verify(categoryRepository).findById(categoryId);
+        verify(categoryMapper).updateEntity(request, category);
+        verify(categoryMapper).toResponse(category);
+    }
+
+    @Test
+    void shouldThrowExceptionWhenUpdatingCategoryParentToItsDescendant() {
+
+        Long categoryId = 1L;
+        Long descendantId = 2L;
+
+        CategoryUpdateRequest request = new CategoryUpdateRequest(
+                "Electronics",
+                "Electronic devices",
+                descendantId
+        );
+
+        Category category = new Category();
+        category.setId(categoryId);
+        category.setName("Electronics");
+        category.setSlug("electronics");
+
+        Category descendant = new Category();
+        descendant.setId(descendantId);
+        descendant.setName("Phones");
+
+        category.addChild(descendant);
+
+        when(categoryRepository.findById(categoryId))
+                .thenReturn(Optional.of(category));
+        when(categoryRepository.findById(descendantId))
+                .thenReturn(Optional.of(descendant));
+
+        doNothing().when(categoryMapper).updateEntity(request, category);
+
+        assertThrows(
+                ResourceConflictException.class,
+                () -> categoryService.updateCategory(categoryId, request)
+        );
+
+        assertSame(category, descendant.getParent());
+        assertTrue(category.getChildren().contains(descendant));
+        assertNull(category.getParent());
+
+        verify(categoryRepository).findById(categoryId);
+        verify(categoryRepository).findById(descendantId);
+        verify(categoryMapper).updateEntity(request, category);
+        verify(categoryMapper, never()).toResponse(any());
+    }
+
+    @Test
+    void shouldThrowExceptionWhenUpdatingCategoryParentToItself() {
+
+        Long categoryId = 1L;
+
+        CategoryUpdateRequest request = new CategoryUpdateRequest(
+                "Electronics",
+                "Electronic devices",
+                categoryId
+        );
+
+        Category category = new Category();
+        category.setId(categoryId);
+        category.setName("Electronics");
+        category.setSlug("electronics");
+
+        when(categoryRepository.findById(categoryId))
+                .thenReturn(Optional.of(category));
+
+        doNothing().when(categoryMapper).updateEntity(request, category);
+
+        assertThrows(
+                ResourceConflictException.class,
+                () -> categoryService.updateCategory(categoryId, request)
+        );
+
+        assertNull(category.getParent());
+        assertTrue(category.getChildren().isEmpty());
+
+        verify(categoryRepository, times(2)).findById(categoryId);
+        verify(categoryMapper).updateEntity(request, category);
+        verify(categoryMapper, never()).toResponse(any());
+    }
 }
