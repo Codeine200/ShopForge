@@ -8,6 +8,7 @@ import lombok.Setter;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -82,5 +83,40 @@ public class Product {
     @PreUpdate
     protected void onUpdate() {
         updatedAt = Instant.now();
+    }
+
+    public void addImage(ProductImage image) {
+        image.setProduct(this);
+        image.setPosition(
+                images.stream()
+                        .mapToInt(ProductImage::getPosition)
+                        .max()
+                        .orElse(-1) + 1
+        );
+        image.setPrimary(images.isEmpty());
+
+        images.add(image);
+    }
+
+    public void removeImage(ProductImage image) {
+        images.remove(image);
+
+        if (image.isPrimary() && !images.isEmpty()) {
+            images.stream()
+                    .min(Comparator.comparingInt(ProductImage::getPosition))
+                    .ifPresent(nextPrimary -> nextPrimary.setPrimary(true));
+        }
+    }
+
+    public void setPrimaryImage(ProductImage image) {
+        if (images.stream().noneMatch(item -> item.getId().equals(image.getId()))) {
+            throw new IllegalArgumentException(
+                    "Image does not belong to this product"
+            );
+        }
+
+        for (ProductImage productImage : images) {
+            productImage.setPrimary(productImage.equals(image));
+        }
     }
 }

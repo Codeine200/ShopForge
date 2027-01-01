@@ -9,9 +9,11 @@ import com.shopforge.catalog.service.ProductService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import java.math.BigDecimal;
+import java.util.List;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -21,6 +23,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 
 import com.shopforge.catalog.dto.product.ProductListResponse;
 import com.shopforge.catalog.enums.ProductStatus;
+import org.springframework.web.multipart.MultipartFile;
 
 @RestController
 @RequestMapping("/api/v1/products")
@@ -103,5 +106,28 @@ public class ProductController {
         ProductResponse response = productService.updateProduct(id, request);
 
         return ResponseEntity.ok(response);
+    }
+
+    @PostMapping(
+            value = "/{productId}/images",
+            consumes = MediaType.MULTIPART_FORM_DATA_VALUE
+    )
+    @ResponseStatus(HttpStatus.CREATED)
+    public ResponseEntity<Void> uploadImages(
+            @PathVariable Long productId,
+            @RequestParam("files") List<MultipartFile> files
+    ) {
+        productService.uploadImages(productId, files);
+        return ResponseEntity.status(HttpStatus.CREATED).build();
+    }
+
+    @DeleteMapping("/{productId}/images/{imageId}")
+    public ResponseEntity<Void> deleteImage(
+            @PathVariable Long productId,
+            @PathVariable Long imageId
+    ) {
+        productService.deleteImage(productId, imageId);
+
+        return ResponseEntity.noContent().build();
     }
 }

@@ -19,6 +19,7 @@ public class ProductImageServiceImpl implements ProductImageService {
 
     private final ImageProcessingService imageProcessingService;
     private final ImageStorage imageStorage;
+    private static final int MAX_FILES_PER_REQUEST = 10;
 
     public ProductImageServiceImpl(
             ImageProcessingService imageProcessingService,
@@ -31,6 +32,10 @@ public class ProductImageServiceImpl implements ProductImageService {
 
     @Override
     public StoredImageVariants upload(Long productId, MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            throw new IllegalArgumentException("Image file is empty");
+        }
+
         String imageId = UUID.randomUUID().toString();
 
         String baseKey = "products/" + productId + "/" + imageId + "/";

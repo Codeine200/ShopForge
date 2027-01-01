@@ -2,6 +2,8 @@ package com.shopforge.catalog.service;
 
 import com.shopforge.catalog.dto.product.ProductUpdateRequest;
 import com.shopforge.catalog.exception.ResourceConflictException;
+import com.shopforge.catalog.repository.ProductImageRepository;
+import com.shopforge.catalog.storage.ImageStorage;
 import com.shopforge.catalog.util.SlugGenerator;
 import com.shopforge.catalog.dto.product.ProductCreateRequest;
 import com.shopforge.catalog.dto.product.ProductResponse;
@@ -23,9 +25,15 @@ import org.springframework.data.jpa.domain.Specification;
 import com.shopforge.catalog.specification.ProductSpecification;
 import com.shopforge.catalog.dto.product.ProductListResponse;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.multipart.MultipartFile;
+import com.shopforge.catalog.entity.ProductImage;
+import com.shopforge.catalog.storage.StoredImageVariants;
 
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 @Service
@@ -36,6 +44,9 @@ public class ProductService {
     private final CategoryRepository categoryRepository;
     private final ProductMapper productMapper;
     private final SlugGenerator slugGenerator;
+    private final ProductImageService productImageService;
+    private final TransactionTemplate transactionTemplate;
+    private final ImageStorage imageStorage;
 
     private Product getProduct(Long id) {
         return productRepository.findById(id)
@@ -147,12 +158,29 @@ public class ProductService {
 
     @Transactional
     public void deleteProduct(Long id) {
-        Product product = productRepository.findById(id)
-                .orElseThrow(() ->
-                        new ResourceNotFoundException("Product not found")
-                );
+        List<String> storageKeys = Objects.requireNonNull(
+            transactionTemplate.execute(status -> {
+                Product product = productRepository.findById(id)
+                        .orElseThrow(() ->
+                                new ResourceNotFoundException("Product not found")
+                        );
 
-        productRepository.delete(product);
+                List<String> keys = product.getImages().stream()
+                        .flatMap(image -> java.util.stream.Stream.of(
+                                image.getMediumKey(),
+                                image.getThumbnailKey()
+                        ))
+                        .toList();
+
+                productRepository.delete(product);
+
+                return keys;
+            })
+        );
+
+        for (String storageKey : storageKeys) {
+            imageStorage.delete(storageKey);
+        }
     }
 
     @Transactional
@@ -167,6 +195,109 @@ public class ProductService {
         Product savedProduct = productRepository.save(product);
 
         return productMapper.toResponse(savedProduct);
+    }
+
+    public void uploadImages(Long productId, List<MultipartFile> files) {
+        if (files == null || files.isEmpty()) {
+            throw new IllegalArgumentException("At least one image is required");
+        }
+
+        if (!productRepository.existsById(productId)) {
+            throw new ResourceNotFoundException("Product not found");
+        }
+
+        List<StoredImageVariants> uploadedImages = new ArrayList<>();
+
+        try {
+            for (MultipartFile file : files) {
+                uploadedImages.add(productImageService.upload(productId, file));
+            }
+
+            transactionTemplate.executeWithoutResult(status -> {
+                Product product = productRepository.findByIdForUpdate(productId)
+                        .orElseThrow(() ->
+                                new ResourceNotFoundException("Product not found")
+                        );
+
+                int currentImageCount = product.getImages().size();
+
+                for (StoredImageVariants variants : uploadedImages) {
+                    ProductImage image = new ProductImage();
+                    image.setMediumKey(variants.mediumKey());
+                    image.setThumbnailKey(variants.thumbnailKey());
+
+                    product.addImage(image);
+                }
+
+                productRepository.save(product);
+            });
+
+        } catch (RuntimeException e) {
+            for (StoredImageVariants variants : uploadedImages) {
+                deleteUploadedImage(variants.mediumKey(), e);
+                deleteUploadedImage(variants.thumbnailKey(), e);
+            }
+
+            throw e;
+        }
+    }
+
+    public void deleteImage(Long productId, Long imageId) {
+        List<String> storageKeys = Objects.requireNonNull(
+                transactionTemplate.execute(status -> {
+                    Product product = productRepository.findByIdForUpdate(productId)
+                            .orElseThrow(() ->
+                                    new ResourceNotFoundException("Product not found")
+                            );
+
+                    ProductImage image = product.getImages().stream()
+                            .filter(item -> item.getId().equals(imageId))
+                            .findFirst()
+                            .orElseThrow(() ->
+                                    new ResourceNotFoundException("Product image not found")
+                            );
+
+                    List<String> keys = List.of(
+                            image.getMediumKey(),
+                            image.getThumbnailKey()
+                    );
+
+                    product.removeImage(image);
+
+                    return keys;
+                }),
+                "Transaction returned null"
+        );
+
+        for (String storageKey : storageKeys) {
+            imageStorage.delete(storageKey);
+        }
+    }
+
+    public void setPrimaryImage(Long productId, Long imageId) {
+        transactionTemplate.executeWithoutResult(status -> {
+            Product product = productRepository.findByIdForUpdate(productId)
+                    .orElseThrow(() ->
+                            new ResourceNotFoundException("Product not found")
+                    );
+
+            ProductImage image = product.getImages().stream()
+                    .filter(item -> item.getId().equals(imageId))
+                    .findFirst()
+                    .orElseThrow(() ->
+                            new ResourceNotFoundException("Product image not found")
+                    );
+
+            product.setPrimaryImage(image);
+        });
+    }
+
+    private void deleteUploadedImage(String storageKey, RuntimeException exception) {
+        try {
+            imageStorage.delete(storageKey);
+        } catch (RuntimeException cleanupException) {
+            exception.addSuppressed(cleanupException);
+        }
     }
 
     private void updateCategories(Product product, Set<Long> categoryIds) {
